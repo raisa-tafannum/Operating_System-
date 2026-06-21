@@ -1,0 +1,110 @@
+from collections import deque
+
+# -------------------------------
+# Process class
+# -------------------------------
+class Process:
+    def __init__(self, pid, arrival, burst):
+        self.pid = pid
+        self.arrival = arrival
+        self.burst = burst
+        self.remaining = burst
+        self.start = None
+        self.finish = None
+        self.done = False
+
+# -------------------------------
+# Process list (example data)
+# -------------------------------
+processes = [
+    Process(1, 0, 5),
+    Process(2, 1, 3),
+    Process(3, 2, 4),
+    Process(4, 3, 6),
+]
+
+# -------------------------------
+# Queues
+# -------------------------------
+Q1 = deque()   # High priority (Round Robin)
+Q2 = deque()   # Low priority (FCFS)
+
+# -------------------------------
+# Simulation variables
+# -------------------------------
+time = 0
+CPU_BUSY = 0
+QUANTUM = 2
+MAX_TIME = 100   # Safety limit to avoid infinite loop
+
+print("\n--- Multi-Level CPU Scheduler Simulation ---\n")
+
+# -------------------------------
+# Main simulation loop
+# -------------------------------
+while time < MAX_TIME:
+
+    # Add arriving processes to Q1
+    for p in processes:
+        if p.arrival == time:
+            Q1.append(p)
+
+    # Select process
+    if Q1:
+        p = Q1.popleft()
+        exec_time = min(QUANTUM, p.remaining)
+    elif Q2:
+        p = Q2.popleft()
+        exec_time = p.remaining
+    else:
+        time += 1
+        continue
+
+    # First response time
+    if p.start is None:
+        p.start = time
+
+    # Execute
+    p.remaining -= exec_time
+    CPU_BUSY += exec_time
+    time += exec_time
+
+    # Completion check
+    if p.remaining == 0:
+        p.finish = time
+        p.done = True
+    else:
+        Q2.append(p)
+
+    # Stop if all processes finished
+    if all(p.done for p in processes):
+        break
+
+# -------------------------------
+# Safety completion (VERY IMPORTANT)
+# -------------------------------
+for p in processes:
+    if p.finish is None:
+        if p.start is None:
+            p.start = time
+        time += p.remaining
+        p.finish = time
+        p.remaining = 0
+        p.done = True
+
+# -------------------------------
+# KPI Calculation & Output
+# -------------------------------
+print("PID  Turnaround  Waiting  Response")
+for p in processes:
+    turnaround = p.finish - p.arrival
+    waiting = turnaround - p.burst
+    response = p.start - p.arrival
+    print(f"{p.pid}      {turnaround}         {waiting}        {response}")
+
+total_time = time
+cpu_util = (CPU_BUSY / total_time) * 100
+throughput = len(processes) / total_time
+
+print(f"\nCPU Utilization: {cpu_util:.2f}%")
+print(f"Throughput: {throughput:.2f} processes/unit time")

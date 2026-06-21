@@ -1,0 +1,155 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <pthread.h>
+#include <dirent.h>
+#include <sys/stat.h>
+#include <openssl/evp.h>
+
+#define THREAD_COUNT 8
+#define BUFFER_SIZE 4096
+
+// Linked list node for the file queue
+typedef struct Node {
+    char path[1024];
+    struct Node* next;
+} Node;
+
+// Global shared variables
+Node *head = NULL, *tail = NULL;
+pthread_mutex_t queue_mutex = PTHREAD_MUTEX_INITIALIZER;
+pthread_cond_t queue_cond = PTHREAD_COND_INITIALIZER; // Fixed: Correct initializer
+int finished_searching = 0;
+
+// Add a file path to the shared queue
+void add_to_queue(const char* path) {
+    Node* newNode = (Node*)malloc(sizeof(Node));
+    if (!newNode) return;
+    strncpy(newNode->path, path, 1024);
+    newNode->next = NULL;
+
+    pthread_mutex_lock(&queue_mutex);
+    if (tail == NULL) {
+        head = tail = newNode;
+    } else {
+        tail->next = newNode;
+        tail = newNode;
+    }
+    pthread_cond_signal(&queue_cond);
+    pthread_mutex_unlock(&queue_mutex);
+}
+
+// MD5 Calculation using modern EVP API (OpenSSL 3.0 compatible)
+void print_md5(const char* path) {
+    FILE* file = fopen(path, "rb");
+    if (!file) return;
+
+    EVP_MD_CTX* mdContext = EVP_MD_CTX_new();
+    const EVP_MD* md = EVP_md5();
+    
+    if (!mdContext || EVP_DigestInit_ex(mdContext, md, NULL) != 1) {
+        if (file) fclose(file);
+        if (mdContext) EVP_MD_CTX_free(mdContext);
+        return;
+    }
+
+    unsigned char buffer[BUFFER_SIZE];
+    size_t bytes;
+    while ((bytes = fread(buffer, 1, BUFFER_SIZE, file)) != 0) {
+        EVP_DigestUpdate(mdContext, buffer, bytes);
+    }
+    
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    unsigned int digest_len;
+    EVP_DigestFinal_ex(mdContext, digest, &digest_len);
+    
+    fclose(file);
+    EVP_MD_CTX_free(mdContext);
+
+    // Lock to ensure output is not garbled between threads
+    pthread_mutex_lock(&queue_mutex);
+    printf("%s: ", path);
+    for (unsigned int i = 0; i < digest_len; i++) printf("%02x", digest[i]);
+    printf("\n");
+    pthread_mutex_unlock(&queue_mutex);
+}
+
+// Worker thread routine
+void* worker(void* arg) {
+    while (1) {
+        pthread_mutex_lock(&queue_mutex);
+        while (head == NULL && !finished_searching) {
+            pthread_cond_wait(&queue_cond, &queue_mutex);
+        }
+        
+        if (head == NULL && finished_searching) {
+            pthread_mutex_unlock(&queue_mutex);
+            return NULL;
+        }
+
+        Node* temp = head;
+        char current_path[1024];
+        strcpy(current_path, temp->path);
+        head = head->next;
+        if (head == NULL) tail = NULL;
+        free(temp);
+        pthread_mutex_unlock(&queue_mutex);
+
+        print_md5(current_path); 
+    }
+}
+
+// Recursive directory traversal
+void find_files(const char* base_path) {
+    struct stat path_stat;
+    if (stat(base_path, &path_stat) != 0) return;
+
+    if (S_ISREG(path_stat.st_mode)) {
+        add_to_queue(base_path);
+        return;
+    }
+
+    DIR* dir = opendir(base_path);
+    if (!dir) return;
+
+    struct dirent* entry;
+    while ((entry = readdir(dir)) != NULL) {
+        // Skip hidden directories
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
+        
+        char path[1024];
+        snprintf(path, sizeof(path), "%s/%s", base_path, entry->d_name);
+        find_files(path); 
+    }
+    closedir(dir);
+}
+
+int main(int argc, char* argv[]) {
+    if (argc < 2) {
+        printf("USAGE: %s <directory/file>\n", argv[0]);
+        return 1;
+    }
+
+    pthread_t threads[THREAD_COUNT];
+    for (int i = 0; i < THREAD_COUNT; i++) {
+        pthread_create(&threads[i], NULL, worker, NULL);
+    }
+
+    // Start recursive search for each argument provided
+    for (int i = 1; i < argc; i++) {
+        find_files(argv[i]);
+    }
+
+    // Signal workers that no more files will be added
+    pthread_mutex_lock(&queue_mutex);
+    finished_searching = 1;
+    pthread_cond_broadcast(&queue_cond);
+    pthread_mutex_unlock(&queue_mutex);
+
+    // Wait for all worker threads to finish
+    for (int i = 0; i < THREAD_COUNT; i++) {
+        pthread_join(threads[i], NULL);
+    }
+
+    return 0;
+}

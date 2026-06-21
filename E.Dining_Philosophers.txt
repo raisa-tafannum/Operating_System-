@@ -1,0 +1,107 @@
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantLock;
+
+interface DiningServer {
+    void takeForks(int i);
+    void returnForks(int i);
+}
+
+class DiningMonitor implements DiningServer {
+    private static final int THINKING = 0;
+    private static final int HUNGRY = 1;
+    private static final int EATING = 2;
+
+    private final int[] state = new int[5];
+    private final ReentrantLock lock = new ReentrantLock();
+    private final Condition[] self = new Condition[5];
+
+    public DiningMonitor() {
+        for (int i = 0; i < 5; i++) {
+            state[i] = THINKING;
+            self[i] = lock.newCondition();
+        }
+    }
+
+    private int left(int i) {
+        return (i + 4) % 5;
+    }
+
+    private int right(int i) {
+        return (i + 1) % 5;
+    }
+
+    private void test(int i) {
+        if (state[i] == HUNGRY &&
+            state[left(i)] != EATING &&
+            state[right(i)] != EATING) {
+
+            state[i] = EATING;
+            self[i].signal();
+        }
+    }
+
+    public void takeForks(int i) {
+        lock.lock();
+        try {
+            state[i] = HUNGRY;
+            test(i);
+            while (state[i] != EATING)
+                self[i].await();
+        } catch (InterruptedException e) {
+            e.printStackTrace();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public void returnForks(int i) {
+        lock.lock();
+        try {
+            state[i] = THINKING;
+            test(left(i));
+            test(right(i));
+        } finally {
+            lock.unlock();
+        }
+    }
+}
+
+class Philosopher extends Thread {
+    private final int id;
+    private final DiningServer server;
+
+    public Philosopher(int id, DiningServer server) {
+        this.id = id;
+        this.server = server;
+    }
+
+    public void run() {
+        try {
+            while (true) {
+                System.out.println("Philosopher " + id + " is THINKING");
+                Thread.sleep((int) (Math.random() * 1000));
+
+                System.out.println("Philosopher " + id + " is HUNGRY");
+                server.takeForks(id);
+
+                System.out.println("Philosopher " + id + " is EATING");
+                Thread.sleep((int) (Math.random() * 1000));
+
+                server.returnForks(id);
+            }
+        } catch (InterruptedException e) {
+            e.printStackTrace();
+        }
+    }
+}
+
+public class DiningPhilosophers {
+    public static void main(String[] args) {
+        DiningMonitor monitor = new DiningMonitor();
+
+        for (int i = 0; i < 5; i++) {
+            new Philosopher(i, monitor).start();
+        }
+    }
+}
+

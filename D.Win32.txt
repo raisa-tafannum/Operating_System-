@@ -1,0 +1,46 @@
+#include <windows.h>
+#include <stdio.h>
+
+
+LRESULT CALLBACK HookProc(int nCode, WPARAM wParam, LPARAM lParam) {
+    if (nCode >= 0) {
+        if (OpenClipboard(NULL)) {
+            EmptyClipboard();   // Block / clear clipboard
+            CloseClipboard();
+            printf("Clipboard blocked!\n");
+        }
+    }
+    return CallNextHookEx(NULL, nCode, wParam, lParam);
+}
+int main() {
+    HHOOK hook;
+    MSG msg;
+
+
+    printf("Clipboard Blocker running...\n");
+    printf("Press Ctrl+C to stop\n");
+
+
+    hook = SetWindowsHookEx(
+        WH_CBT,
+        HookProc,
+        NULL,
+        GetCurrentThreadId()
+    );
+
+
+    if (hook == NULL) {
+        printf("Failed to set hook!\n");
+        return 1;
+    }
+
+
+    while (GetMessage(&msg, NULL, 0, 0)) {
+        TranslateMessage(&msg);
+        DispatchMessage(&msg);
+    }
+
+
+    UnhookWindowsHookEx(hook);
+    return 0;
+}
